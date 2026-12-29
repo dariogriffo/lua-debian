@@ -1,0 +1,12 @@
+#!/bin/sh
+
+set -e
+
+case "$1" in
+    remove)
+        update-alternatives --remove lua-interpreter /usr/bin/lua5.5
+        update-alternatives --remove lua-compiler /usr/bin/luac5.5
+        ;;
+esac
+
+#DEBHELPER#

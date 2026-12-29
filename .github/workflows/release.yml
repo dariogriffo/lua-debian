@@ -1,0 +1,99 @@
+name: Build Lua 5.5 (lua5.5) for Debian
+
+on:
+  workflow_dispatch:
+    inputs:
+      lua_version:
+        description: The Lua 5.5 version to build (e.g. 5.5.1).
+        type: string
+        required: true
+      build_version:
+        description: The build version.
+        type: string
+        required: true
+      architecture:
+        description: Architecture to build ('all' for every one)
+        type: choice
+        default: 'all'
+        options:
+          - 'all'
+          - 'amd64'
+          - 'arm64'
+          - 'armhf'
+          - 'i386'
+          - 'loong64'
+          - 'ppc64el'
+          - 'riscv64'
+          - 's390x'
+
+permissions:
+  contents: write
+
+# One build at a time in this repo: a manual dispatch and an automatic one
+# (check-upstream.yml, or upstream_watch.py on the mirror) queue instead of
+# racing each other for the same release tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build-lua:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout lua-debian
+        uses: actions/checkout@v4
+
+      - name: Install dpkg-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev jq wget ca-certificates
+
+      - name: Build source package
+        run: ./build_src.sh ${{ inputs.lua_version }} ${{ inputs.build_version }}
+
+      # Lua's license is the notice at the end of src/lua.h (lua.org's
+      # tarball has no LICENSE file, and github.com/lua/lua has none either):
+      # check that notice in the exact tarball being packaged.
+      - name: Validate upstream license permits paid distribution
+        env:
+          LUA_VERSION: ${{ inputs.lua_version }}
+        run: |
+          tar -xOzf "lua5.5_${LUA_VERSION}.orig.tar.gz" "lua-${LUA_VERSION}/src/lua.h" \
+            | sed -n '/^\* Copyright (C)/,/SOFTWARE\./p' | sed 's/^\* \{0,1\}//' > "$RUNNER_TEMP/LICENSE.lua"
+          LICENSE_TEXT_FILE="$RUNNER_TEMP/LICENSE.lua" ./validate_license.sh "$LUA_VERSION"
+
+      - name: Build binary packages
+        run: ./build_debian.sh ${{ inputs.lua_version }} ${{ inputs.build_version }} ${{ inputs.architecture }}
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact
+          path: |
+            *lua5.5*_*.deb
+            lua5.5_*.dsc
+            lua5.5_*.orig.tar.gz
+            lua5.5_*.debian.tar.xz
+
+  release-lua:
+    name: Release Lua 5.5 for Debian
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: [build-lua]
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: artifact
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          files: |
+            *lua5.5*_*.deb
+            lua5.5_*.dsc
+            lua5.5_*.orig.tar.gz
+            lua5.5_*.debian.tar.xz
+          name: ${{ inputs.lua_version }}+${{ inputs.build_version }}
+          tag_name: ${{ inputs.lua_version }}+${{ inputs.build_version }}
+          fail_on_unmatched_files: true

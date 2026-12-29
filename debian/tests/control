@@ -1,0 +1,5 @@
+Tests: interpreter
+Depends: lua5.5
+
+Tests: liblua
+Depends: liblua5.5-dev, gcc, g++
